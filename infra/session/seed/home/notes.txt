@@ -1,0 +1,6 @@
+Brightwave Logistics - web-prod-01
+- app lives in /opt/app (gunicorn behind nginx)
+- db is on db-01, creds in /opt/app/.env (rotate after the Oct incident!)
+- nightly backup to backup-01 via /opt/backup/backup.sh
+- TODO: move secrets out of .env, set up vault
+- TODO: ask Marcus about the old deploy key in /opt/backup

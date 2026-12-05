@@ -38,14 +38,8 @@ cd /opt/ssh-honeypot
 python3 -m venv venv && ./venv/bin/pip install paramiko
 chown -R honeypot:honeypot /opt/ssh-honeypot /var/lib/ssh-honeypot
 
-echo "[5/6] docker image + INTERNAL network"
+echo "[5/6] docker + simulated internet + service (deploy/upgrade.sh does the heavy lifting)"
 systemctl enable --now docker
-./infra/build_image.sh
-docker network inspect honeynet &>/dev/null || docker network create --driver bridge --internal honeynet
-
-echo "[6/6] service"
-cp deploy/honeypot.service /etc/systemd/system/honeypot.service
-systemctl daemon-reload
-systemctl enable --now honeypot
-sleep 2; systemctl --no-pager status honeypot | head -15
-echo "Done. Logs: /var/lib/ssh-honeypot/logs/events.jsonl   Analyze: python3 deploy/analyze.py"
+bash deploy/upgrade.sh
+echo "[6/6] done"
+echo "Logs: /var/lib/ssh-honeypot/logs/events.jsonl, gateway/gateway.jsonl, captured/   Analyze: python3 deploy/analyze.py"

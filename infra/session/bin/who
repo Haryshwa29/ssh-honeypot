@@ -1,0 +1,2 @@
+#!/bin/bash
+echo "${HP_USER:-ubuntu}  pts/0        $(date '+%Y-%m-%d %H:%M') (10.20.0.1)"

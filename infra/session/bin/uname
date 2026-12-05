@@ -1,0 +1,10 @@
+#!/bin/bash
+declare -A P=([s]=Linux [n]=web-prod-01 [r]=5.15.0-101-generic [v]="#111-Ubuntu SMP Tue Mar 5 20:16:58 UTC 2024" [m]=x86_64 [p]=x86_64 [i]=x86_64 [o]=GNU/Linux)
+f=""
+for a in "$@"; do case $a in
+  --all) f+=snrvmpio;; --kernel-name) f+=s;; --nodename) f+=n;; --kernel-release) f+=r;;
+  --kernel-version) f+=v;; --machine) f+=m;; --operating-system) f+=o;; -?*) f+="${a#-}";; esac; done
+[ -z "$f" ] && f=s
+[[ $f == *a* ]] && f=snrvmpio
+out=(); for c in s n r v m p i o; do [[ $f == *$c* ]] && out+=("${P[$c]}"); done
+echo "${out[*]}"

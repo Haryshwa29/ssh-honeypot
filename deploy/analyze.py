@@ -31,3 +31,24 @@ print("\nURLs attackers tried to fetch (malware/C2 candidates):"); top(urls, 15)
 ips = Counter(i for e in cmds for i in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b", e["cmd"]))
 print("\nIPs mentioned inside commands:"); top(ips, 10)
 print("\nTunnel/forward attempts:", sum(1 for e in ev if e["type"] == "channel_refused"))
+
+# ---- simulated internet + captured files (v2) ----
+caps = [e for e in ev if e["type"] == "file_captured"]
+print("\nFiles attackers dropped (sha256 -> path):")
+for sha, group in Counter((e["sha256"], e["ftype"]) for e in caps).most_common(10):
+    ex = next(e for e in caps if e["sha256"] == sha[0])
+    print(f"  {sha[0][:16]}  {sha[1]:6} {ex['size']:>8}B  {ex['path']}  (x{len([c for c in caps if c['sha256']==sha[0]])})")
+gw = path.parent / "gateway" / "gateway.jsonl"
+if gw.exists():
+    g = []
+    for line in gw.read_text(errors="replace").splitlines():
+        try: g.append(json.loads(line))
+        except json.JSONDecodeError: pass
+    sess_ips = {e.get("container_ip") for e in logins}
+    g = [x for x in g if x.get("src_ip") in sess_ips]   # only traffic from attacker sessions
+    print(f"\nGateway (what attackers tried to reach from inside): {len(g)} events")
+    print("\n Domains looked up:");           top(Counter(x["name"] for x in g if x["type"] == "dns"), 12)
+    print("\n HTTP(S) requests host+path:");  top(Counter(f"{x['host']}{x['path']}" for x in g if x["type"] == "http"), 12)
+    print("\n Raw TCP destinations:");        top(Counter(f"{x['dst_ip']}:{x['dst_port']}" for x in g if x["type"] == "tcp_sink"), 10)
+    print("\n Lateral movement (fake db-01/backup-01 logins):")
+    top(Counter(f"{x['host']} {x.get('username')}:{x.get('password', x.get('key_type', '-'))}" for x in g if x["type"] in ("fake_ssh_auth", "fake_mysql_auth")), 10)

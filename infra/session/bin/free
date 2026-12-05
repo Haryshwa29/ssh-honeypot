@@ -1,0 +1,21 @@
+#!/bin/bash
+case "${1:-}" in
+  -h|--human) cat <<X
+               total        used        free      shared  buff/cache   available
+Mem:           7.8Gi       1.8Gi       3.2Gi        41Mi       2.8Gi       5.7Gi
+Swap:          2.0Gi          0B       2.0Gi
+X
+  ;;
+  -m) cat <<X
+               total        used        free      shared  buff/cache   available
+Mem:            7955        1843        3290          41        2821        5857
+Swap:           2047           0        2047
+X
+  ;;
+  *) cat <<X
+               total        used        free      shared  buff/cache   available
+Mem:         8146432     1887244     3369816       42180     2889372     5997788
+Swap:        2097148           0     2097148
+X
+  ;;
+esac

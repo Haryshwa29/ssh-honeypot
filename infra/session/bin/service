@@ -1,0 +1,11 @@
+#!/bin/bash
+svc="${2:-}"; svc="${svc%.service}"
+case "$1 $svc" in
+  "status nginx"|"status ssh"|"status sshd"|"status cron"|"status app"|"status gunicorn")
+    echo "● $svc.service - $svc"; echo "     Loaded: loaded (/lib/systemd/system/$svc.service; enabled; vendor preset: enabled)"
+    echo "     Active: active (running) since Tue 2024-10-22 10:02:41 UTC; 6 weeks 1 day ago";;
+  "is-active nginx"|"is-active ssh"|"is-active cron"|"is-active app") echo active;;
+  restart*|reload*|start*|stop*|enable*|disable*) echo "Failed to $1 $svc.service: Interactive authentication required." >&2; exit 1;;
+  "list-units "*|"list-units") echo "UNIT          LOAD   ACTIVE SUB     DESCRIPTION"; echo "nginx.service loaded active running A high performance web server"; echo "ssh.service   loaded active running OpenBSD Secure Shell server";;
+  *) echo "Unit $svc.service could not be found." >&2; exit 4;;
+esac

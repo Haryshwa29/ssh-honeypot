@@ -108,3 +108,10 @@ This honeypot can be used to:
 This project is intended strictly for educational and research purposes.
 
 Deploy responsibly. Do not expose to production environments without proper legal authorization.
+
+
+## v2: realistic server + simulated internet
+- `infra/session/`: the persona image (`web-prod-01`, fictional company, breadcrumb trail to `db-01`/`backup-01`)
+- `infra/gateway/`: simulated internet (DNS sinkhole, HTTP/HTTPS logger, fake SSH/MySQL on the bait hosts)
+- Captured attacker files by sha256 in `logs/captured/`, gateway traffic in `logs/gateway/gateway.jsonl`
+- `deploy/upgrade.sh` + `deploy/test_isolation.sh` to roll out and verify. See `deploy/DEPLOY.md`.

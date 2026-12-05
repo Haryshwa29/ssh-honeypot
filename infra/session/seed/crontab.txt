@@ -1,0 +1,4 @@
+# m h  dom mon dow   command
+0 2 * * * /opt/backup/backup.sh >> /var/log/backup.log 2>&1
+*/5 * * * * curl -fsS -m 10 http://127.0.0.1:5000/healthz > /dev/null
+30 3 * * 0 /usr/bin/certbot renew --quiet

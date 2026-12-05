@@ -1,0 +1,7 @@
+#!/bin/bash
+case "${1:-}" in
+  -p) echo "up 6 weeks, 1 day, 6 hours, 12 minutes";;
+  -s) date -d "-43 days -6 hours" "+%Y-%m-%d %H:%M:%S";;
+  *) printf ' %s up 43 days,  6:12,  1 user,  load average: 0.%02d, 0.%02d, 0.%02d\n' \
+       "$(date +%H:%M:%S)" $((RANDOM%30)) $((RANDOM%25)) $((RANDOM%20));;
+esac

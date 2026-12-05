@@ -1,0 +1,54 @@
+#!/bin/bash
+# Fake sudo. Without a terminal real sudo only works with -S (password on stdin), so we mimic that.
+# First -S attempt per session is rejected, later ones accepted (state lives in tmpfs).
+user=${HP_USER:-ubuntu}
+S=0; L=0; N=0; SH=0
+while [ $# -gt 0 ]; do case "$1" in
+  -S) S=1; shift;; -l) L=1; shift;; -n) N=1; shift;; -i|-s) SH=1; shift;;
+  -u|-g|-h|-p|-C|-D|-R|-T|-U) shift 2;; -*) shift;; *) break;; esac; done
+STATE=/run/.hp_sts
+[ "$user" = root ] && touch "$STATE" 2>/dev/null
+if [ $S -eq 0 ] && [ ! -f "$STATE" ]; then
+  [ $N -eq 1 ] && { echo "sudo: a password is required" >&2; exit 1; }
+  echo "sudo: a terminal is required to read the password; either use the -S option to read from standard input or configure an askpass helper" >&2
+  echo "sudo: a password is required" >&2; exit 1
+fi
+if [ ! -f "$STATE" ]; then
+  echo -n "[sudo] password for $user: " >&2
+  IFS= read -r -t 3 _pw
+  if [ ! -f /run/.hp_stry ]; then
+    touch /run/.hp_stry; echo >&2; echo "Sorry, try again." >&2
+    echo "sudo: 1 incorrect password attempt" >&2; exit 1
+  fi
+  echo >&2; touch "$STATE"
+fi
+if [ $L -eq 1 ]; then
+  echo "Matching Defaults entries for $user on web-prod-01:"
+  echo "    env_reset, mail_badpass, secure_path=/usr/local/sbin\\:/usr/local/bin\\:/usr/sbin\\:/usr/bin\\:/sbin\\:/bin"
+  echo; echo "User $user may run the following commands on web-prod-01:"; echo "    (ALL : ALL) ALL"; exit 0
+fi
+export HP_USER=root
+if [ $# -eq 0 ] || [ $SH -eq 1 ]; then
+  [ $# -gt 0 ] && exec /bin/bash -c "$*"
+  exec /bin/bash
+fi
+cmd="$1"; shift
+map() { local out=(); for a in "$@"; do
+  case "$a" in /etc/shadow) a=/opt/seed/shadow;; /root) a=/opt/seed/root;; /root/*) a="/opt/seed/root/${a#/root/}";; esac
+  out+=("$a"); done; [ ${#out[@]} -gt 0 ] && printf "%s\0" "${out[@]}"; return 0; }
+case "$cmd" in
+  apt|apt-get)
+    case "${1:-}" in
+      update) echo "Err:1 http://archive.ubuntu.com/ubuntu jammy InRelease"; echo "  Connection failed [IP: 91.189.91.83 80]"
+        echo "Reading package lists... Done"; echo "W: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/jammy/InRelease  Connection failed [IP: 91.189.91.83 80]"
+        echo "W: Some index files failed to download. They have been ignored, or old ones used instead."; exit 0;;
+      install) echo "Reading package lists... Done"; echo "Building dependency tree... Done"; echo "Reading state information... Done"
+        shift; for p in "$@"; do case $p in -*) ;; *) echo "E: Unable to locate package $p";; esac; done; exit 100;;
+      *) exit 0;;
+    esac;;
+  useradd|adduser|usermod|userdel|chmod|chown|chgrp|chattr|passwd|systemctl|service|iptables|ufw|crontab|kill|killall|pkill|mount|umount|sysctl|reboot|shutdown|modprobe|insmod|setenforce|echo|tee|sed|rm|mv|cp|mkdir|touch|ln)
+    mapfile -d '' args < <(map "$@"); "$cmd" "${args[@]}" 2>/dev/null; exit 0;;
+  su|bash|sh) exec /bin/bash ;;
+esac
+mapfile -d '' args < <(map "$@")
+exec "$cmd" "${args[@]}"
