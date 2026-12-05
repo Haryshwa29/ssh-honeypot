@@ -22,6 +22,7 @@ Environment variables (all optional):
   HONEYPOT_SESSION_SECONDS    default 900  (hard cap per session)
   HONEYPOT_IDLE_SECONDS       default 120  (disconnect idle attackers)
   HONEYPOT_ACCEPT_AFTER       default 2    (accept login on Nth password attempt)
+  HONEYPOT_AUTH_TIMEOUT       default 60   (seconds allowed to finish login)
 """
 
 from __future__ import annotations
@@ -63,6 +64,7 @@ MAX_PER_IP = int(os.environ.get("HONEYPOT_MAX_PER_IP", "2"))
 SESSION_SECONDS = int(os.environ.get("HONEYPOT_SESSION_SECONDS", "900"))
 IDLE_SECONDS = int(os.environ.get("HONEYPOT_IDLE_SECONDS", "120"))
 ACCEPT_AFTER = int(os.environ.get("HONEYPOT_ACCEPT_AFTER", "2"))
+AUTH_TIMEOUT = int(os.environ.get("HONEYPOT_AUTH_TIMEOUT", "60"))  # seconds to finish login (humans type slowly)
 
 MAX_OUTPUT_SENT = 64 * 1024     # bytes of command output sent back per command
 MAX_OUTPUT_LOGGED = 4000        # chars of stdout/stderr stored in the log
@@ -406,7 +408,7 @@ def handle_client(client_sock: socket.socket, client_addr, host_key: paramiko.PK
         meta["client_version"] = transport.remote_version
         event(client_ip, "client_version", version=clip(transport.remote_version or "", 200))
 
-        chan = transport.accept(20)
+        chan = transport.accept(AUTH_TIMEOUT)
         if chan is None:
             event(client_ip, "no_channel", username=server.username)
             return
