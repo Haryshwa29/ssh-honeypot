@@ -69,12 +69,16 @@ ssh-honeypot/
 ├── config.yaml # Runtime configuration
 ├── README.md
 
-## How To Run
+## Cloud deployment
+
+See [deploy/DEPLOY.md](deploy/DEPLOY.md) for the VM setup script, firewall rules and log analysis.
+
+## How To Run (local)
 
 1. Clone the repository
-2. Build the target Docker image: ./infra/build_image.sh
+2. Build the session image: ./infra/build_image.sh
 3. Create internal network: docker network create --driver bridge --internal honeynet
-4. Start manager:python src/manager.py
+4. Start manager: python3 src/manager.py (needs `pip install paramiko`)
 5. Connect from attacker machine:ssh -p 2222 user@HOST_IP
 
 ## Example Use Case
