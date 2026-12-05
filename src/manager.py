@@ -166,6 +166,15 @@ def docker_run_container() -> str:
     return cp.stdout.strip()
 
 
+def docker_seed(container_id: str) -> None:
+    """The home dir is a tmpfs (size-limited), so bait files must be created after start."""
+    sh(["docker", "exec", container_id, "bash", "-c",
+        'cd /home/honeypot && echo "TODO: rotate keys" > todo.txt && '
+        'echo "backup script lives in /opt/backup" > notes.txt && '
+        'printf "ls -la\\ncat /opt/backup/notes.txt\\nsudo apt update\\n" > .bash_history'],
+       timeout=10)
+
+
 def docker_exec(container_id: str, bash_cmd: str, timeout=EXEC_TIMEOUT) -> Tuple[int, str, str]:
     cp = sh(["docker", "exec", "-i", container_id, "bash", "-c", bash_cmd], timeout=timeout)
     return cp.returncode, cp.stdout, cp.stderr
@@ -415,6 +424,7 @@ def handle_client(client_sock: socket.socket, client_addr, host_key: paramiko.PK
         server.event.wait(10)
 
         container_id = docker_run_container()
+        docker_seed(container_id)
         append_jsonl(jsonl_path, {"ts": utc_ts(), "type": "container_started", "container_id": container_id})
         event(client_ip, "login", username=server.username, container=container_id[:12])
 

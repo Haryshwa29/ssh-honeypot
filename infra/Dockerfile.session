@@ -2,7 +2,7 @@
 FROM ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      bash curl wget busybox net-tools iproute2 procps nano ca-certificates python3 \
+      bash curl wget busybox net-tools iproute2 iputils-ping procps nano ca-certificates python3 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -m -u 1000 -s /bin/bash honeypot \
  && mkdir -p /var/www/html /opt/backup \
