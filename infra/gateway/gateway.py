@@ -52,6 +52,16 @@ SCRIPT_EXT = (".sh", ".bash", ".py", ".pl")
 _log_lock = threading.Lock()
 _log_bytes = 0
 _last_dns = {}
+_log_ready = False   # False while still root with no file capabilities: buffer instead of touching /logs
+_log_pending = []
+
+
+def _write_line(line):
+    try:
+        with open(LOG_DIR / "gateway.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError as e:  # never let logging kill the gateway
+        print("log write failed:", e, file=sys.stderr, flush=True)
 
 
 def log(kind, **f):
@@ -62,8 +72,21 @@ def log(kind, **f):
         if _log_bytes > LOG_CAP:
             return
         _log_bytes += len(line)
-        with open(LOG_DIR / "gateway.jsonl", "a", encoding="utf-8") as fh:
-            fh.write(line)
+        if not _log_ready:
+            _log_pending.append(line)
+            return
+        _write_line(line)
+
+
+def log_ready():
+    """Call after dropping privileges: create dirs, flush buffered lines."""
+    global _log_ready
+    with _log_lock:
+        (LOG_DIR / "gateway_files").mkdir(parents=True, exist_ok=True)
+        _log_ready = True
+        for line in _log_pending:
+            _write_line(line)
+        _log_pending.clear()
 
 
 def clip(s, n=300):
@@ -487,8 +510,6 @@ async def amain():
     _sem = asyncio.Semaphore(MAX_CONN)
     loop = asyncio.get_running_loop()
     loop.set_exception_handler(lambda l, c: None)
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
-    (LOG_DIR / "gateway_files").mkdir(exist_ok=True)
     if SETUP_NET:
         setup_network()
     ctx = make_tls()
@@ -499,6 +520,7 @@ async def amain():
                await asyncio.start_server(handle_https, "0.0.0.0", P_HTTPS, ssl=ctx, limit=65536, backlog=100),
                await asyncio.start_server(handle_sink, "0.0.0.0", P_SINK, backlog=100)]
     drop_privs()
+    log_ready()
     log("gateway_up", gw_ip=GW_IP, uid=os.geteuid(), hosts=HOSTS)
     threading.Thread(target=accept_loop, args=(ssh_sock, ssh_conn, hostkey, GW_IP), daemon=True).start()
     threading.Thread(target=accept_loop, args=(mysql_sock, mysql_conn), daemon=True).start()

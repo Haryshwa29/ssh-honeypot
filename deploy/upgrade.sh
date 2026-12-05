@@ -38,8 +38,9 @@ bash deploy/test_isolation.sh
 
 echo "[7/7] service"
 cp deploy/honeypot.service /etc/systemd/system/honeypot.service
-chown -R honeypot:honeypot /opt/ssh-honeypot "$LOGDIR" 2>/dev/null || true
-chmod 1777 "$LOGDIR/gateway"
+chown -R honeypot:honeypot /opt/ssh-honeypot 2>/dev/null || true
+find "$LOGDIR" -path "$LOGDIR/gateway*" -prune -o -exec chown honeypot:honeypot {} + 2>/dev/null || true
+chown -R 10001:10001 "$LOGDIR/gateway"   # the gateway container writes here as uid 10001
 systemctl daemon-reload
 systemctl enable --now honeypot
 sleep 2; systemctl --no-pager status honeypot | head -12
