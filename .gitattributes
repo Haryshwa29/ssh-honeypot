@@ -1,0 +1,6 @@
+# Keep Linux line endings so scripts run on the server even if checked out on Windows
+*.sh text eol=lf
+*.py text eol=lf
+*.service text eol=lf
+*.yaml text eol=lf
+Dockerfile* text eol=lf
