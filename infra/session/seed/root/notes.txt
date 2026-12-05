@@ -1,0 +1,2 @@
+root pw rotation: next due 2025-01-15
+db-01 root creds in the team vault (not here)

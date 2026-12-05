@@ -1,0 +1,7 @@
+#!/bin/bash
+u=${HP_USER:-ubuntu}
+if [ "$u" = root ]; then uid=0; g="0(root)"; grp="0(root)"; else uid=1000; g="1000($u)"; grp="1000($u),4(adm),27(sudo),1001(deploy)"; fi
+case "${1:-}" in
+  -u) echo $uid;; -g) echo ${g%%(*};; -un) echo "$u";; -gn) echo "$u";;
+  *) echo "uid=$uid($u) gid=$g groups=$grp";;
+esac

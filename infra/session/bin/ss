@@ -1,0 +1,11 @@
+#!/bin/bash
+cat <<X
+Netid State  Recv-Q Send-Q Local Address:Port  Peer Address:Port Process
+udp   UNCONN 0      0      127.0.0.53%lo:53         0.0.0.0:*
+tcp   LISTEN 0      4096   127.0.0.53%lo:53         0.0.0.0:*
+tcp   LISTEN 0      128          0.0.0.0:22         0.0.0.0:*
+tcp   LISTEN 0      511          0.0.0.0:80         0.0.0.0:*
+tcp   LISTEN 0      511          0.0.0.0:443        0.0.0.0:*
+tcp   LISTEN 0      2048       127.0.0.1:5000       0.0.0.0:*
+tcp   ESTAB 0      0          10.20.0.10:22      10.20.0.1:51922
+X

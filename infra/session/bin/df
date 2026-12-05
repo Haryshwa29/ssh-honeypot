@@ -1,0 +1,20 @@
+#!/bin/bash
+if [[ "$*" == *-h* ]]; then cat <<X
+Filesystem      Size  Used Avail Use% Mounted on
+tmpfs           797M  1.2M  796M   1% /run
+/dev/sda1        39G   16G   22G  42% /
+tmpfs           3.9G     0  3.9G   0% /dev/shm
+tmpfs           5.0M     0  5.0M   0% /run/lock
+/dev/sda15      105M  6.1M   99M   6% /boot/efi
+tmpfs           797M  4.0K  797M   1% /run/user/1000
+X
+else cat <<X
+Filesystem     1K-blocks     Used Available Use% Mounted on
+tmpfs             815644     1228    814416   1% /run
+/dev/sda1       40470732 16642096  23812252  42% /
+tmpfs            4078220        0   4078220   0% /dev/shm
+tmpfs               5120        0      5120   0% /run/lock
+/dev/sda15        106858     6186    100672   6% /boot/efi
+tmpfs             815640        4    815636   1% /run/user/1000
+X
+fi

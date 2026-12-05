@@ -1,0 +1,5 @@
+#!/bin/bash
+case "${1:-}" in
+  -l) [ "${HP_USER:-ubuntu}" = deploy ] && cat /opt/seed/crontab.txt || echo "no crontab for ${HP_USER:-ubuntu}";;
+  *) echo "crontab: installing new crontab" >&2;;
+esac

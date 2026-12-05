@@ -1,0 +1,4 @@
+#!/bin/bash
+echo " $(date +%H:%M:%S) up 43 days,  6:12,  1 user,  load average: 0.08, 0.05, 0.01"
+printf '%-8s %-8s %-16s %-7s %-7s %-7s %-7s %s\n' USER TTY FROM LOGIN@ IDLE JCPU PCPU WHAT
+printf '%-8s %-8s %-16s %-7s %-7s %-7s %-7s %s\n' "${HP_USER:-ubuntu}" pts/0 10.20.0.1 "$(date +%H:%M)" 0.00s 0.02s 0.00s w

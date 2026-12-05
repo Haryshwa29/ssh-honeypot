@@ -1,0 +1,37 @@
+#!/bin/bash
+P=$$
+case "$*" in
+  *aux*|*-ef*|*-e*|"") ;;
+  *) exec /usr/bin/ps "$@";;
+esac
+if [[ "$*" == *aux* ]]; then
+cat <<X
+USER         PID %CPU %MEM    VSZ   RSS TTY      STAT START   TIME COMMAND
+root           1  0.0  0.1 168404 11932 ?        Ss   Oct22   0:21 /sbin/init
+root         412  0.0  0.1  67844 14456 ?        S<s  Oct22   0:09 /lib/systemd/systemd-journald
+root         651  0.0  0.0  13716  5832 ?        Ss   Oct22   0:03 /usr/sbin/cron -f -P
+syslog       689  0.0  0.0 222404  5180 ?        Ssl  Oct22   0:04 /usr/sbin/rsyslogd -n -iNONE
+root         702  0.0  0.1  15432  8176 ?        Ss   Oct22   0:12 sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups
+root         811  0.0  0.2  55228 17104 ?        Ss   Oct22   0:02 nginx: master process /usr/sbin/nginx -g daemon on; master_process on;
+www-data     812  0.0  0.1  56068  7288 ?        S    Oct22   1:47 nginx: worker process
+www-data     813  0.0  0.1  56068  7160 ?        S    Oct22   1:52 nginx: worker process
+deploy      1204  0.1  0.9 214688 76812 ?        Ss   Oct22   9:14 /opt/app/venv/bin/python /opt/app/venv/bin/gunicorn -w 3 -b 127.0.0.1:5000 app:app
+deploy      1229  0.2  1.4 298212 114560 ?       S    Oct22  21:33 /opt/app/venv/bin/python /opt/app/venv/bin/gunicorn -w 3 -b 127.0.0.1:5000 app:app
+deploy      1230  0.2  1.3 296984 111048 ?       S    Oct22  20:58 /opt/app/venv/bin/python /opt/app/venv/bin/gunicorn -w 3 -b 127.0.0.1:5000 app:app
+deploy      1231  0.2  1.4 298004 113420 ?       S    Oct22  21:12 /opt/app/venv/bin/python /opt/app/venv/bin/gunicorn -w 3 -b 127.0.0.1:5000 app:app
+${HP_USER:-ubuntu}   $P  0.0  0.0  10016  4132 pts/0    Ss   $(date +%H:%M)   0:00 -bash
+${HP_USER:-ubuntu}   $((P+7))  0.0  0.0  10768  3340 pts/0    R+   $(date +%H:%M)   0:00 ps aux
+X
+else
+cat <<X
+UID          PID    PPID  C STIME TTY          TIME CMD
+root           1       0  0 Oct22 ?        00:00:21 /sbin/init
+root         651       1  0 Oct22 ?        00:00:03 /usr/sbin/cron -f -P
+root         702       1  0 Oct22 ?        00:00:12 sshd: /usr/sbin/sshd -D [listener]
+root         811       1  0 Oct22 ?        00:00:02 nginx: master process /usr/sbin/nginx
+www-data     812     811  0 Oct22 ?        00:01:47 nginx: worker process
+deploy      1204       1  0 Oct22 ?        00:09:14 /opt/app/venv/bin/python /opt/app/venv/bin/gunicorn -w 3 app:app
+${HP_USER:-ubuntu}   $P   702  0 $(date +%H:%M) pts/0    00:00:00 -bash
+${HP_USER:-ubuntu}   $((P+7))  $P  0 $(date +%H:%M) pts/0    00:00:00 ps -ef
+X
+fi

@@ -1,0 +1,11 @@
+#!/bin/bash
+u=${HP_USER:-ubuntu}
+cat <<X
+$u     pts/0        10.20.0.1        $(date '+%a %b %e %H:%M')   still logged in
+deploy   pts/0        10.20.0.1        Thu Nov 28 02:00 - 02:04  (00:04)
+marcus   pts/1        10.20.0.5        Wed Nov 27 16:41 - 18:13  (01:31)
+deploy   pts/0        10.20.0.1        Thu Nov 21 02:00 - 02:03  (00:03)
+reboot   system boot  5.15.0-101-gener Tue Oct 22 10:02   still running
+
+wtmp begins Tue Oct 22 10:02:11 2024
+X

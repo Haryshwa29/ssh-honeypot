@@ -17,7 +17,12 @@ Environment variables (all optional):
   HONEYPOT_IMAGE              default honeypot-ssh:latest
   HONEYPOT_DOCKER_NETWORK     default honeynet   (must be an --internal network)
   HONEYPOT_LOG_DIR            default logs
-  HONEYPOT_MAX_SESSIONS       default 10   (global concurrent containers)
+  HONEYPOT_MAX_SESSIONS       default 6    (global concurrent containers; sized for a 1 GB VM)
+  HONEYPOT_MAX_CONNECTIONS    default 30   (concurrent TCP connections incl. ones still logging in)
+  HONEYPOT_MEM_LIMIT          default 96m  (per session container)
+  HONEYPOT_MIN_FREE_MB        default 150  (refuse new sessions when host MemAvailable is below this)
+  HONEYPOT_GATEWAY_IP         default 10.20.0.2  (simulated-internet gateway container)
+  HONEYPOT_HOSTNAME           default web-prod-01
   HONEYPOT_MAX_PER_IP         default 2    (concurrent sessions per source IP)
   HONEYPOT_SESSION_SECONDS    default 900  (hard cap per session)
   HONEYPOT_IDLE_SECONDS       default 120  (disconnect idle attackers)
@@ -28,10 +33,14 @@ Environment variables (all optional):
 from __future__ import annotations
 
 import datetime as dt
+import io
 import json
 import os
 import socket
+import hashlib
+import re
 import subprocess
+import tarfile
 import threading
 import time
 import uuid
@@ -54,12 +63,18 @@ LOG_DIR = Path(os.environ.get("HONEYPOT_LOG_DIR", "logs"))
 LOG_ROOT = LOG_DIR / "sessions"
 EVENT_LOG = LOG_DIR / "events.jsonl"
 
-MEM_LIMIT = os.environ.get("HONEYPOT_MEM_LIMIT", "256m")
-PIDS_LIMIT = int(os.environ.get("HONEYPOT_PIDS_LIMIT", "128"))
+MEM_LIMIT = os.environ.get("HONEYPOT_MEM_LIMIT", "96m")
+PIDS_LIMIT = int(os.environ.get("HONEYPOT_PIDS_LIMIT", "64"))
 CPU_QUOTA = int(os.environ.get("HONEYPOT_CPU_QUOTA", "50000"))  # 50% of a CPU
 
 EXEC_TIMEOUT = int(os.environ.get("HONEYPOT_EXEC_TIMEOUT", "30"))
-MAX_SESSIONS = int(os.environ.get("HONEYPOT_MAX_SESSIONS", "10"))
+MAX_SESSIONS = int(os.environ.get("HONEYPOT_MAX_SESSIONS", "6"))
+MAX_CONNECTIONS = int(os.environ.get("HONEYPOT_MAX_CONNECTIONS", "30"))
+MIN_FREE_MB = int(os.environ.get("HONEYPOT_MIN_FREE_MB", "150"))
+GATEWAY_IP = os.environ.get("HONEYPOT_GATEWAY_IP", "10.20.0.2")
+PERSONA_HOST = os.environ.get("HONEYPOT_HOSTNAME", "web-prod-01")
+HOME_DIR = "/home/ubuntu"
+CAPTURE_MAX_BYTES = 16 * 1024 * 1024
 MAX_PER_IP = int(os.environ.get("HONEYPOT_MAX_PER_IP", "2"))
 SESSION_SECONDS = int(os.environ.get("HONEYPOT_SESSION_SECONDS", "900"))
 IDLE_SECONDS = int(os.environ.get("HONEYPOT_IDLE_SECONDS", "120"))
@@ -70,10 +85,25 @@ MAX_OUTPUT_SENT = 64 * 1024     # bytes of command output sent back per command
 MAX_OUTPUT_LOGGED = 4000        # chars of stdout/stderr stored in the log
 MAX_LINE_LEN = 4096             # longest command line accepted
 
-BANNER = "Welcome to Ubuntu 22.04.4 LTS (GNU/Linux 5.15.0-101-generic x86_64)\r\n"
+def motd(container_ip: str) -> str:
+    now = dt.datetime.now(dt.timezone.utc)
+    return ("Welcome to Ubuntu 22.04.4 LTS (GNU/Linux 5.15.0-101-generic x86_64)\n\n"
+            " * Documentation:  https://help.ubuntu.com\n"
+            " * Management:     https://landscape.canonical.com\n"
+            " * Support:        https://ubuntu.com/pro\n\n"
+            f"  System information as of {now.strftime('%a %b %e %H:%M:%S UTC %Y')}\n\n"
+            "  System load:  0.08              Processes:             143\n"
+            "  Usage of /:   41.7% of 38.59GB  Users logged in:       0\n"
+            f"  Memory usage: 23%               IPv4 address for eth0: {container_ip}\n"
+            "  Swap usage:   0%\n\n"
+            "Expanded Security Maintenance for Applications is not enabled.\n\n"
+            "14 updates can be applied immediately.\n"
+            "To see these additional updates run: apt list --upgradable\n\n"
+            f"Last login: {(now - dt.timedelta(days=2, hours=3)).strftime('%a %b %e %H:%M:%S %Y')} from 10.20.0.1\n")
 SSH_VERSION = "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.10"
 
 _slots = threading.BoundedSemaphore(MAX_SESSIONS)
+_conn_slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
 _ip_counts: dict = defaultdict(int)
 _ip_lock = threading.Lock()
 _event_lock = threading.Lock()
@@ -89,9 +119,26 @@ def utc_ts() -> str:
 def sh(args, timeout=20) -> subprocess.CompletedProcess:
     """Run a command (no shell=True), capture stdout/stderr."""
     return subprocess.run(
-        args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, errors="replace", timeout=timeout,
     )
+
+
+def mem_available_mb() -> int:
+    """Host MemAvailable in MB (used to shed load instead of getting OOM-killed on a 1 GB VM)."""
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except Exception:
+        pass
+    return 1 << 20
+
+
+def safe_username(name: Optional[str]) -> str:
+    n = re.sub(r"[^A-Za-z0-9._-]", "", name or "")[:32]
+    return n or "ubuntu"
 
 
 def ensure_host_key() -> paramiko.RSAKey:
@@ -141,22 +188,31 @@ def clip(s: str, n: int = MAX_OUTPUT_LOGGED) -> str:
 # Docker control
 # =========================
 def docker_run_container() -> str:
-    """Start a locked-down per-session container on the internal network."""
+    """Start a locked-down, read-only per-session container on the internal network."""
     cmd = [
         "docker", "run", "-d", "--rm",
         "--network", DOCKER_NETWORK,
+        "--hostname", PERSONA_HOST,
         "--memory", MEM_LIMIT,
         "--memory-swap", MEM_LIMIT,
+        "--oom-score-adj", "500",
         "--pids-limit", str(PIDS_LIMIT),
         "--cpu-quota", str(CPU_QUOTA),
-        "--cap-drop", "ALL",
+        "--read-only",
+        # NET_ADMIN only so the init step (as root) can set the default route; the attacker
+        # runs as uid 1000 where no capability is effective, and no-new-privileges blocks setuid tricks.
+        "--cap-drop", "ALL", "--cap-add", "NET_ADMIN",
         "--security-opt", "no-new-privileges",
+        "--sysctl", "net.ipv4.ping_group_range=0 2147483647",
         "--ulimit", "nofile=256:256",
         "--ulimit", "fsize=20000000",
-        "--user", "honeypot",
-        "--hostname", "srv01",
-        "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m",
-        "--tmpfs", "/home/honeypot:rw,nosuid,nodev,size=64m,uid=1000,gid=1000",
+        "--user", "ubuntu",
+        "--add-host", "db-01:10.20.0.11", "--add-host", "backup-01:10.20.0.12",
+        "--tmpfs", "/tmp:rw,nosuid,nodev,size=24m",
+        "--tmpfs", "/var/tmp:rw,nosuid,nodev,size=16m",
+        "--tmpfs", "/run:rw,nosuid,nodev,size=4m",
+        "--tmpfs", f"{HOME_DIR}:rw,nosuid,nodev,size=16m,uid=1000,gid=1000",
+        "--shm-size", "16m",
         "--label", "honeypot=session",
         DOCKER_IMAGE, "sleep", str(SESSION_SECONDS + 60),
     ]
@@ -166,18 +222,66 @@ def docker_run_container() -> str:
     return cp.stdout.strip()
 
 
-def docker_seed(container_id: str) -> None:
-    """The home dir is a tmpfs (size-limited), so bait files must be created after start."""
-    sh(["docker", "exec", container_id, "bash", "-c",
-        'cd /home/honeypot && echo "TODO: rotate keys" > todo.txt && '
-        'echo "backup script lives in /opt/backup" > notes.txt && '
-        'printf "ls -la\\ncat /opt/backup/notes.txt\\nsudo apt update\\n" > .bash_history'],
-       timeout=10)
+def docker_init(container_id: str) -> bool:
+    """As root inside the container: default route + DNS -> gateway, seed the tmpfs home."""
+    return sh(["docker", "exec", "-u", "root", container_id, "/opt/seed/init.sh", GATEWAY_IP], timeout=15).returncode == 0
 
 
-def docker_exec(container_id: str, bash_cmd: str, timeout=EXEC_TIMEOUT) -> Tuple[int, str, str]:
-    cp = sh(["docker", "exec", "-i", container_id, "bash", "-c", bash_cmd], timeout=timeout)
-    return cp.returncode, cp.stdout, cp.stderr
+def docker_ip(container_id: str) -> str:
+    fmt = '{{(index .NetworkSettings.Networks "%s").IPAddress}}' % DOCKER_NETWORK
+    cp = sh(["docker", "inspect", "--format", fmt, container_id], timeout=10)
+    return cp.stdout.strip() or "10.20.0.10"
+
+
+def docker_exec(container_id: str, bash_cmd: str, timeout=EXEC_TIMEOUT, user: str = "ubuntu") -> Tuple[int, str, str]:
+    # stderr merged into stdout so output interleaves like a real terminal
+    cp = subprocess.run(["docker", "exec", "-i", "-e", f"HP_USER={user}", "-e", "TERM=xterm", container_id,
+                         "bash", "-c", bash_cmd], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT, text=True, errors="replace", timeout=timeout)
+    return cp.returncode, cp.stdout, ""
+
+
+def sniff_type(data: bytes) -> str:
+    if data[:4] == b"\x7fELF":
+        return "elf"
+    if data[:2] == b"#!":
+        return "script"
+    if data[:2] == b"\x1f\x8b":
+        return "gzip"
+    if data[:2] == b"MZ":
+        return "pe"
+    return "data"
+
+
+def capture_files(container_id: str, client_ip: str) -> int:
+    """Copy out files the attacker created in writable dirs (malware, scripts, keys). Never executed."""
+    script = ("find /tmp /var/tmp /dev/shm /home/ubuntu -xdev -type f -newer /dev/shm/.hp_start "
+              "! -path /dev/shm/.hp_start -size -5120k -print0 2>/dev/null | head -z -n 25 | "
+              f"tar -cf - --null -T - 2>/dev/null | head -c {CAPTURE_MAX_BYTES}")
+    cp = subprocess.run(["docker", "exec", container_id, "bash", "-c", script], stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45)
+    if not cp.stdout:
+        return 0
+    out_dir = LOG_DIR / "captured"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    n = 0
+    try:
+        with tarfile.open(fileobj=io.BytesIO(cp.stdout), mode="r:") as tf:
+            for m in tf:
+                if not m.isfile():
+                    continue
+                data = tf.extractfile(m).read()
+                sha = hashlib.sha256(data).hexdigest()
+                dest = out_dir / sha
+                if not dest.exists():
+                    dest.write_bytes(data)
+                    dest.chmod(0o600)
+                event(client_ip, "file_captured", path="/" + clip(m.name, 200), size=len(data),
+                      sha256=sha, ftype=sniff_type(data))
+                n += 1
+    except Exception as e:  # truncated tar etc: keep what we got
+        event(client_ip, "capture_error", error=clip(str(e), 200))
+    return n
 
 
 def docker_kill(container_id: str) -> None:
@@ -301,15 +405,17 @@ def send_output(chan, text: str) -> None:
 # =========================
 # Session handler
 # =========================
-def run_session(chan, server, container_id, jsonl_path, transcript_path, client_ip, deadline):
-    cwd = "/home/honeypot"
-    prompt_host = "srv01"
+def run_session(chan, server, container_id, jsonl_path, transcript_path, client_ip, deadline, container_ip=""):
+    cwd = HOME_DIR
+    user = safe_username(server.username)
+    sigil = "#" if user == "root" else "$"
 
     def send_prompt():
-        chan.send(f"honeypot@{prompt_host}:{cwd}$ ")
+        shown = "~" + cwd[len(HOME_DIR):] if cwd == HOME_DIR or cwd.startswith(HOME_DIR + "/") else cwd
+        chan.send(f"{user}@{PERSONA_HOST}:{shown}{sigil} ")
 
     chan.settimeout(IDLE_SECONDS)
-    chan.send("\r\n" + BANNER + "\r\n")
+    chan.send("\r\n" + motd(container_ip).replace("\n", "\r\n") + "\r\n")
     send_prompt()
 
     while time.time() < deadline:
@@ -337,21 +443,21 @@ def run_session(chan, server, container_id, jsonl_path, transcript_path, client_
         if cmdline == "cd" or cmdline.startswith("cd "):
             target = cmdline[2:].strip() if cmdline != "cd" else ""
             if target in ("", "~"):
-                cwd = "/home/honeypot"
+                cwd = HOME_DIR
                 send_prompt()
                 continue
             rc, out, err = docker_exec(
-                container_id, f'cd "{cwd}" && cd {_shquote(target)} && pwd', timeout=10)
+                container_id, f'cd "{cwd}" && cd {_shquote(target)} && pwd', timeout=10, user=user)
             if rc == 0 and out.strip():
                 cwd = out.strip().splitlines()[-1]
             else:
-                chan.send(f"bash: cd: {target}: No such file or directory\r\n")
+                chan.send(f"-bash: cd: {target}: No such file or directory\r\n")
             send_prompt()
             continue
 
         start = time.time()
         try:
-            rc, out, err = docker_exec(container_id, f'cd "{cwd}" && {cmdline}', timeout=EXEC_TIMEOUT)
+            rc, out, err = docker_exec(container_id, f'cd "{cwd}" && {cmdline}', timeout=EXEC_TIMEOUT, user=user)
         except subprocess.TimeoutExpired:
             event(client_ip, "command_timeout", cmd=clip(cmdline, 300))
             chan.send("\r\n[command timed out]\r\n")
@@ -382,14 +488,15 @@ def handle_client(client_sock: socket.socket, client_addr, host_key: paramiko.PK
             client_sock.close()
             return
         _ip_counts[client_ip] += 1
-    got_slot = _slots.acquire(blocking=False)
-    if not got_slot:
+    if not _conn_slots.acquire(blocking=False):
         with _ip_lock:
             _ip_counts[client_ip] -= 1
         client_sock.close()
         return
 
+    got_container_slot = False
     container_id = None
+    container_ip = ""
     transport = None
     session_dir = mkdir_session(client_ip)
     jsonl_path = session_dir / "session.jsonl"
@@ -423,14 +530,27 @@ def handle_client(client_sock: socket.socket, client_addr, host_key: paramiko.PK
             return
         server.event.wait(10)
 
+        # Container slot + RAM guard: shed load politely instead of letting a 1 GB VM thrash.
+        free_mb = mem_available_mb()
+        if free_mb < MIN_FREE_MB or not _slots.acquire(blocking=False):
+            event(client_ip, "overload_shed", free_mb=free_mb)
+            chan.send("\r\nssh_exchange_identification: Connection closed by remote host\r\n")
+            return
+        got_container_slot = True
+
         container_id = docker_run_container()
-        docker_seed(container_id)
-        append_jsonl(jsonl_path, {"ts": utc_ts(), "type": "container_started", "container_id": container_id})
-        event(client_ip, "login", username=server.username, container=container_id[:12])
+        if not docker_init(container_id):
+            event(client_ip, "init_failed", container=container_id[:12])
+        container_ip = docker_ip(container_id)
+        append_jsonl(jsonl_path, {"ts": utc_ts(), "type": "container_started", "container_id": container_id,
+                                  "container_ip": container_ip})
+        meta["container_ip"] = container_ip
+        event(client_ip, "login", username=server.username, container=container_id[:12], container_ip=container_ip)
+        user = safe_username(server.username)
 
         if server.exec_cmd is not None:
             try:
-                rc, out, err = docker_exec(container_id, server.exec_cmd, timeout=EXEC_TIMEOUT)
+                rc, out, err = docker_exec(container_id, server.exec_cmd, timeout=EXEC_TIMEOUT, user=user)
                 send_output(chan, out)
                 send_output(chan, err)
             except subprocess.TimeoutExpired:
@@ -438,7 +558,7 @@ def handle_client(client_sock: socket.socket, client_addr, host_key: paramiko.PK
             return
 
         run_session(chan, server, container_id, jsonl_path, transcript_path,
-                    client_ip, deadline=time.time() + SESSION_SECONDS)
+                    client_ip, deadline=time.time() + SESSION_SECONDS, container_ip=container_ip)
 
     except Exception as e:
         append_jsonl(jsonl_path, {"ts": utc_ts(), "type": "error", "error": clip(str(e), 300)})
@@ -447,6 +567,12 @@ def handle_client(client_sock: socket.socket, client_addr, host_key: paramiko.PK
         append_jsonl(jsonl_path, {"ts": utc_ts(), "type": "session_end"})
         event(client_ip, "disconnect")
         if container_id:
+            try:
+                n = capture_files(container_id, client_ip)
+                if n:
+                    append_jsonl(jsonl_path, {"ts": utc_ts(), "type": "files_captured", "count": n})
+            except Exception as e:
+                event(client_ip, "capture_error", error=clip(str(e), 200))
             docker_kill(container_id)
         try:
             if transport:
@@ -459,7 +585,9 @@ def handle_client(client_sock: socket.socket, client_addr, host_key: paramiko.PK
             pass
         meta["ts_end"] = utc_ts()
         write_json(meta_path, meta)
-        _slots.release()
+        if got_container_slot:
+            _slots.release()
+        _conn_slots.release()
         with _ip_lock:
             _ip_counts[client_ip] -= 1
 
@@ -468,6 +596,7 @@ def handle_client(client_sock: socket.socket, client_addr, host_key: paramiko.PK
 # Main listener
 # =========================
 def main():
+    threading.stack_size(512 * 1024)  # many small threads: keep per-thread memory low
     LOG_ROOT.mkdir(parents=True, exist_ok=True)
     check_network_is_internal()
     host_key = ensure_host_key()
@@ -480,7 +609,8 @@ def main():
 
     print(f"[+] Honeypot listening on {LISTEN_HOST}:{LISTEN_PORT}", flush=True)
     print(f"[+] Image={DOCKER_IMAGE} network={DOCKER_NETWORK} (internal verified)", flush=True)
-    print(f"[+] Limits: {MAX_SESSIONS} sessions, {MAX_PER_IP}/IP, {SESSION_SECONDS}s cap, {IDLE_SECONDS}s idle", flush=True)
+    print(f"[+] Limits: {MAX_SESSIONS} sessions x {MEM_LIMIT}, {MAX_CONNECTIONS} connections, {MAX_PER_IP}/IP, "
+          f"{SESSION_SECONDS}s cap, {IDLE_SECONDS}s idle, min free RAM {MIN_FREE_MB}MB", flush=True)
     print(f"[+] Logs: {LOG_DIR.resolve()}  (events.jsonl + sessions/)", flush=True)
 
     try:
