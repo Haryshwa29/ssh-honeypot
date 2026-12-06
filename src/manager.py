@@ -26,7 +26,9 @@ Environment variables (all optional):
   HONEYPOT_MAX_PER_IP         default 2    (concurrent sessions per source IP)
   HONEYPOT_SESSION_SECONDS    default 900  (hard cap per session)
   HONEYPOT_IDLE_SECONDS       default 120  (disconnect idle attackers)
-  HONEYPOT_ACCEPT_AFTER       default 2    (accept login on Nth password attempt)
+  HONEYPOT_ACCEPT_PCT         default 4    (% of random username/password pairs that log in)
+  HONEYPOT_WEAK_PCT           default 35   (% of well-known weak pairs like root/123456 that log in)
+  HONEYPOT_TEST_CRED          default ""   (optional "user:pass" that always logs in, for your own testing)
   HONEYPOT_AUTH_TIMEOUT       default 60   (seconds allowed to finish login)
 """
 
@@ -36,6 +38,7 @@ import datetime as dt
 import io
 import json
 import os
+import random
 import socket
 import hashlib
 import re
@@ -78,7 +81,33 @@ CAPTURE_MAX_BYTES = 16 * 1024 * 1024
 MAX_PER_IP = int(os.environ.get("HONEYPOT_MAX_PER_IP", "2"))
 SESSION_SECONDS = int(os.environ.get("HONEYPOT_SESSION_SECONDS", "900"))
 IDLE_SECONDS = int(os.environ.get("HONEYPOT_IDLE_SECONDS", "120"))
-ACCEPT_AFTER = int(os.environ.get("HONEYPOT_ACCEPT_AFTER", "2"))
+ACCEPT_PCT = float(os.environ.get("HONEYPOT_ACCEPT_PCT", "4"))
+WEAK_PCT = float(os.environ.get("HONEYPOT_WEAK_PCT", "35"))
+TEST_CRED = os.environ.get("HONEYPOT_TEST_CRED", "")
+
+# Which credentials work is decided by a salted hash of the pair, not by a counter.
+# The same pair always gets the same answer (like a real box with a few weak accounts),
+# a bot that reconnects between tries can't be spotted by "accepts on the 2nd try",
+# and the salt changes on every restart so the accepted set is not guessable.
+_AUTH_SALT = os.urandom(16)
+WEAK_CREDS = {tuple(x.split(":", 1)) for x in (
+    "root:root root:123456 root:password root:admin root:toor root:1234 root:12345 root:123 "
+    "admin:admin admin:123456 admin:password admin:1234 ubuntu:ubuntu ubuntu:123456 "
+    "user:user test:test oracle:oracle postgres:postgres pi:raspberry pi:raspberrypi ubnt:ubnt "
+    "deploy:deploy git:git guest:guest support:support hadoop:hadoop jenkins:jenkins "
+    "mysql:mysql ec2-user:ec2-user ftpuser:ftpuser"
+).split()}
+
+
+def auth_decision(username: str, password: str) -> bool:
+    if TEST_CRED and f"{username}:{password}" == TEST_CRED:
+        return True
+    if not password:
+        return False
+    weak = (username.lower(), password) in WEAK_CREDS
+    h = hashlib.sha256(_AUTH_SALT + f"{username}\0{password}".encode("utf-8", "replace")).digest()
+    roll = int.from_bytes(h[:4], "big") / 2**32 * 100
+    return roll < (WEAK_PCT if weak else ACCEPT_PCT)
 AUTH_TIMEOUT = int(os.environ.get("HONEYPOT_AUTH_TIMEOUT", "60"))  # seconds to finish login (humans type slowly)
 
 MAX_OUTPUT_SENT = 64 * 1024     # bytes of command output sent back per command
@@ -316,7 +345,7 @@ class HoneypotServer(paramiko.ServerInterface):
 
     def check_auth_password(self, username, password):
         self.attempts += 1
-        ok = self.attempts >= ACCEPT_AFTER
+        ok = auth_decision(username, password)
         self.username = username
         rec = {"ts": utc_ts(), "type": "auth_password", "src_ip": self.client_ip,
                "username": clip(username, 200), "password": clip(password, 200),
@@ -324,6 +353,8 @@ class HoneypotServer(paramiko.ServerInterface):
         append_jsonl(self.session_dir / "session.jsonl", rec)
         event(self.client_ip, "auth_password", username=rec["username"],
               password=rec["password"], attempt=self.attempts, accepted=ok)
+        if not ok:
+            time.sleep(random.uniform(0.4, 1.4))   # real sshd delays after a failed password
         return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
 
     def get_allowed_auths(self, username):
