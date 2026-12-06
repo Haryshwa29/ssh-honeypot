@@ -2,7 +2,7 @@
 # (Re)start the simulated-internet gateway container on the honeynet. Idempotent.
 set -euo pipefail
 LOGS="${HONEYPOT_LOG_DIR:-/var/lib/ssh-honeypot/logs}/gateway"
-mkdir -p "$LOGS"; chown 10001:10001 "$LOGS"; chmod 755 "$LOGS"   # gateway drops to uid 10001
+mkdir -p "$LOGS"; chown -R 10001:10001 "$LOGS"; chmod 755 "$LOGS"   # gateway drops to uid 10001
 docker rm -f hp-gateway >/dev/null 2>&1 || true
 docker run -d --name hp-gateway --restart unless-stopped \
   --network honeynet --ip 10.20.0.2 \
