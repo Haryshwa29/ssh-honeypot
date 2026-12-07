@@ -103,6 +103,10 @@ This honeypot can be used to:
 
 ---
 
+## Results
+
+First numbers from the live deployment are in [docs/results-first-hours.md](docs/results-first-hours.md).
+
 ## Disclaimer
 
 This project is intended strictly for educational and research purposes.
