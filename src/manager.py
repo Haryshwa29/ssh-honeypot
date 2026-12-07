@@ -29,6 +29,8 @@ Environment variables (all optional):
   HONEYPOT_ACCEPT_PCT         default 4    (% of random username/password pairs that log in)
   HONEYPOT_WEAK_PCT           default 35   (% of well-known weak pairs like root/123456 that log in)
   HONEYPOT_TEST_CRED          default ""   (optional "user:pass" that always logs in, for your own testing)
+  HONEYPOT_POOL_SIZE          default 2    (pre-warmed idle session containers; 0 disables the pool)
+  HONEYPOT_POOL_MAX_AGE       default 600  (seconds before an unused warm container is replaced)
   HONEYPOT_AUTH_TIMEOUT       default 60   (seconds allowed to finish login)
 """
 
@@ -84,6 +86,8 @@ IDLE_SECONDS = int(os.environ.get("HONEYPOT_IDLE_SECONDS", "120"))
 ACCEPT_PCT = float(os.environ.get("HONEYPOT_ACCEPT_PCT", "4"))
 WEAK_PCT = float(os.environ.get("HONEYPOT_WEAK_PCT", "35"))
 TEST_CRED = os.environ.get("HONEYPOT_TEST_CRED", "")
+POOL_SIZE = int(os.environ.get("HONEYPOT_POOL_SIZE", "2"))
+POOL_MAX_AGE = int(os.environ.get("HONEYPOT_POOL_MAX_AGE", "600"))
 
 # Which credentials work is decided by a salted hash of the pair, not by a counter.
 # The same pair always gets the same answer (like a real box with a few weak accounts),
@@ -243,7 +247,7 @@ def docker_run_container() -> str:
         "--tmpfs", f"{HOME_DIR}:rw,nosuid,nodev,size=16m,uid=1000,gid=1000",
         "--shm-size", "16m",
         "--label", "honeypot=session",
-        DOCKER_IMAGE, "sleep", str(SESSION_SECONDS + 60),
+        DOCKER_IMAGE, "sleep", str(SESSION_SECONDS + POOL_MAX_AGE + 60),
     ]
     cp = sh(cmd, timeout=30)
     if cp.returncode != 0:
@@ -260,6 +264,51 @@ def docker_ip(container_id: str) -> str:
     fmt = '{{(index .NetworkSettings.Networks "%s").IPAddress}}' % DOCKER_NETWORK
     cp = sh(["docker", "inspect", "--format", fmt, container_id], timeout=10)
     return cp.stdout.strip() or "10.20.0.10"
+
+
+# =========================
+# Warm container pool
+# =========================
+# Starting + seeding a container takes ~10 s on the 1 GB VM. Bots that log in give up after a few
+# seconds of silence, so a freshly accepted login must be answered instantly: keep a couple of
+# ready containers on the shelf and hand one out per login (slow on-demand path is the fallback).
+_pool: list = []          # [(container_id, container_ip, created_ts)]
+_pool_lock = threading.Lock()
+
+
+def pool_take():
+    """A ready (container_id, container_ip) from the pool, or None if empty."""
+    now = time.time()
+    with _pool_lock:
+        while _pool:
+            cid, ip, t = _pool.pop(0)
+            if now - t <= POOL_MAX_AGE:
+                return cid, ip
+            threading.Thread(target=docker_kill, args=(cid,), daemon=True).start()
+    return None
+
+
+def pool_filler() -> None:
+    while True:
+        try:
+            now = time.time()
+            with _pool_lock:
+                stale = [c for c in _pool if now - c[2] > POOL_MAX_AGE]
+                for c in stale:
+                    _pool.remove(c)
+                need = POOL_SIZE - len(_pool)
+            for c in stale:
+                docker_kill(c[0])
+            if need > 0 and mem_available_mb() >= MIN_FREE_MB + 100:
+                cid = docker_run_container()
+                if docker_init(cid):
+                    with _pool_lock:
+                        _pool.append((cid, docker_ip(cid), time.time()))
+                    continue
+                docker_kill(cid)
+        except Exception as e:
+            event("-", "pool_error", error=clip(str(e), 200))
+        time.sleep(1)
 
 
 def docker_exec(container_id: str, bash_cmd: str, timeout=EXEC_TIMEOUT, user: str = "ubuntu") -> Tuple[int, str, str]:
@@ -569,14 +618,19 @@ def handle_client(client_sock: socket.socket, client_addr, host_key: paramiko.PK
             return
         got_container_slot = True
 
-        container_id = docker_run_container()
-        if not docker_init(container_id):
-            event(client_ip, "init_failed", container=container_id[:12])
-        container_ip = docker_ip(container_id)
+        warm = pool_take()
+        if warm:
+            container_id, container_ip = warm
+        else:
+            container_id = docker_run_container()
+            if not docker_init(container_id):
+                event(client_ip, "init_failed", container=container_id[:12])
+            container_ip = docker_ip(container_id)
         append_jsonl(jsonl_path, {"ts": utc_ts(), "type": "container_started", "container_id": container_id,
                                   "container_ip": container_ip})
         meta["container_ip"] = container_ip
-        event(client_ip, "login", username=server.username, container=container_id[:12], container_ip=container_ip)
+        event(client_ip, "login", username=server.username, container=container_id[:12], container_ip=container_ip,
+              pooled=bool(warm))
         user = safe_username(server.username)
 
         if server.exec_cmd is not None:
@@ -631,6 +685,11 @@ def main():
     LOG_ROOT.mkdir(parents=True, exist_ok=True)
     check_network_is_internal()
     host_key = ensure_host_key()
+    # A restart does not run the shutdown cleanup: remove orphaned session/pool containers first.
+    for cid in sh(["docker", "ps", "-q", "--filter", "label=honeypot=session"], timeout=15).stdout.split():
+        docker_kill(cid)
+    if POOL_SIZE > 0:
+        threading.Thread(target=pool_filler, daemon=True).start()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
