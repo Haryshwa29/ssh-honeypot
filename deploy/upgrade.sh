@@ -29,20 +29,23 @@ fi
 docker network inspect honeynet >/dev/null 2>&1 || docker network create --driver bridge --internal \
   --subnet 10.20.0.0/24 --gateway 10.20.0.1 --ip-range 10.20.0.128/25 honeynet
 
-echo "[5/7] gateway container (the simulated internet)"
+echo "[5/7] gateway container (the simulated internet) + web decoy container"
 mkdir -p "$LOGDIR"
 HONEYPOT_LOG_DIR=$LOGDIR bash deploy/start_gateway.sh
+HONEYPOT_LOG_DIR=$LOGDIR bash deploy/start_web.sh
 
 echo "[6/7] isolation + realism self-test"
 bash deploy/test_isolation.sh
 
 echo "[7/7] service"
 cp deploy/honeypot.service /etc/systemd/system/honeypot.service
+if command -v ufw >/dev/null 2>&1; then ufw allow 23/tcp >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
 chown -R honeypot:honeypot /opt/ssh-honeypot 2>/dev/null || true
-find "$LOGDIR" -path "$LOGDIR/gateway*" -prune -o -exec chown honeypot:honeypot {} + 2>/dev/null || true
+find "$LOGDIR" -path "$LOGDIR/gateway*" -prune -o -path "$LOGDIR/web*" -prune -o -exec chown honeypot:honeypot {} + 2>/dev/null || true
 chown -R 10001:10001 "$LOGDIR/gateway"   # the gateway container writes here as uid 10001
+chown -R 10002:10002 "$LOGDIR/web"       # the web decoy container writes here as uid 10002
 systemctl daemon-reload
 systemctl enable --now honeypot
 sleep 2; systemctl --no-pager status honeypot | head -12
 free -m | head -3
-echo "Upgrade done. If the self-test above said PASS, you can open port 22 in the cloud firewall."
+echo "Upgrade done. If the self-test above said PASS, you can open ports 22, 23, 80 and 443 in the cloud firewall (see deploy/DEPLOY.md)."

@@ -19,6 +19,7 @@ COPY init.sh /opt/seed/init.sh
 COPY gen_persona.py /tmp/gen_persona.py
 RUN chmod 755 /usr/local/bin/* /opt/seed/init.sh \
  && python3 /tmp/gen_persona.py && rm -f /tmp/gen_persona.py \
+ && ln -sf /usr/local/bin/busybox /bin/busybox \
  && echo web-prod-01 > /etc/hostname \
  && find /opt/seed/home /opt/seed/root /home/deploy /home/marcus -exec touch -h -d '2024-11-20 09:30' {} + 2>/dev/null || true
 
