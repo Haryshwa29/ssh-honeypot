@@ -2,7 +2,9 @@
 
 **A decoy server that invites hacker bots in, then quietly watches everything they do.**
 
-![Animated map of the honeypot: a bot arrives, gets a throwaway fake computer inside a sealed cage, and everything it does is recorded](docs/assets/architecture.gif)
+![Animated four-layer map of the honeypot: the internet, the front doors, the sealed cage with a throwaway fake computer, and the evidence logs. A dot follows three kinds of visitor, with a plain-English note and a technical note at each step](docs/assets/architecture.gif)
+
+*Four layers, from the open internet down to the evidence room. Each step has a plain-English note and a technical note.*
 
 ## What is this?
 
@@ -18,7 +20,7 @@ When a bot gets in, it lands inside a **disposable fake computer with no way out
 
 ## Follow one bot, step by step
 
-![Animated flowchart of one bot session, from connecting to the room being destroyed, with a plain-English note at every step](docs/assets/flowchart.gif)
+![Animated flowchart of one bot session, from connecting to the room being destroyed, with a plain-English note and a technical note at every step](docs/assets/flowchart.gif)
 
 ## The parts, in plain English
 
