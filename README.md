@@ -1,123 +1,80 @@
-# SSH Honeypot – Docker-Based Medium Interaction
+# SSH Honeypot
 
-A medium-interaction SSH honeypot designed to capture attacker behavior in a controlled and isolated environment.
+**A decoy server that invites hacker bots in, then quietly watches everything they do.**
 
-This project simulates an exposed SSH service, dynamically provisions isolated Docker containers per session, and logs attacker activity for behavioral analysis.
+![Animated four-layer map of the honeypot: the internet, the front doors, the sealed cage with a throwaway fake computer, and the evidence logs. A dot follows three kinds of visitor, with a plain-English note and a technical note at each step](docs/assets/architecture.gif)
 
----
+*Four layers, from the open internet down to the evidence room. Each step has a plain-English note and a technical note.*
 
-## Overview
+## What is this?
 
-This honeypot was built to:
+A *honeypot* is a computer left on the internet on purpose to be attacked. Automated attack programs ("bots") scan the internet around the clock, looking for weak servers. This project pretends to be one: a slightly careless company server.
 
-- Observe real-world SSH attack patterns
-- Capture command execution behavior
-- Study brute-force and post-compromise actions
-- Practice secure system isolation and logging design
+When a bot gets in, it lands inside a **disposable fake computer with no way out to the internet**. Every move it makes is recorded somewhere it cannot reach, and any malware it uploads is saved and studied. When the visit ends, the fake computer is destroyed.
 
-The system is intentionally designed with strong containment controls to prevent attacker pivoting or outbound abuse.
+## What it catches
 
----
+- **Password-guessing bots** on SSH (port 22) and Telnet (port 23)
+- **Website scanners** hunting for leaked secrets, on a fake company site (ports 80 and 443)
+- **Malware**: uploaded programs are saved byte for byte, run inside the sealed cage, and watched
 
-## Architecture
+## Follow one bot, step by step
 
-New here? Read the plain-English walkthrough with an animation: [How the honeypot works](docs/how-it-works.md).
+![Animated flowchart of one bot session, from connecting to the room being destroyed, with a plain-English note and a technical note at every step](docs/assets/flowchart.gif)
 
-Attacker (e.g., Kali Linux)
-        ↓
-Python SSH Manager (Port 2222)
-        ↓
-Ephemeral Docker Container (Isolated Network)
-        ↓
-Command & Session Logs (Host Storage)
+## The parts, in plain English
 
-Each attacker session is isolated inside a temporary Docker container attached to an internal bridge network.
+| Part | In plain English | Technical |
+| --- | --- | --- |
+| **Python manager** | The front door and bouncer. Decides who gets in and writes everything down. | Paramiko SSH and Telnet server, `src/manager.py` |
+| **Session cage** | A brand new fake computer for every bot, thrown away afterwards. | One locked-down Docker container per session, on an internal network |
+| **Gateway** | A pretend internet, so downloads seem to work but nothing leaves. | DNS, HTTP and fake SSH/MySQL servers in a container, `infra/gateway` |
+| **Web decoy** | A fake company website with a "forgotten" secrets file as bait. | Hardened container on its own network, `infra/web` |
+| **Logs on host** | The security camera. Outside the cage, so a bot cannot erase it. | JSON logs, uploaded files stored by SHA-256 hash |
 
----
+New to this? The full walkthrough, with a glossary, is in [How it works](docs/how-it-works.md).
 
-## Key Features
+## Is it safe?
 
-- Custom Python-based SSH session manager
-- Dynamic Docker container spawning per connection
-- Internal Docker bridge network (no outbound internet)
-- Session-level isolation
-- Command logging and transcript storage
-- Host-level log persistence
-- Configurable settings via YAML
+- The cage has **no route to the internet**, and the manager refuses to start if that is not true.
+- Cages are read-only, have no special privileges, and have tight memory and CPU limits.
+- Each cage is destroyed after its session. Sessions have time limits.
+- It runs on a **disposable cloud VM** that holds nothing valuable, with a snapshot taken before each big change.
 
----
+One honest caveat: real malware now runs inside the cage so its behavior can be studied. Escaping a container is rare, but never impossible, which is why the machine itself is disposable.
 
-## Security Design Principles
+## What it has seen so far
 
-- Containers run on an internal Docker network
-- No direct outbound internet access from attacker container
-- No host filesystem exposure
-- No credential reuse
-- Session logs stored outside container
-- Minimal attack surface inside target container
+Early results from the live deployment: most traffic is scanning, not attacking, and few bots get as far as typing a command. Details are in [docs/results-first-hours.md](docs/results-first-hours.md). Telnet, the fake website and malware execution went live on 15 December 2026, so results from them are still coming in.
 
-The design ensures attacker interaction remains contained and observable.
+## Quick start
 
----
+**On your own machine (to try it):**
 
-## Project Structure
+```bash
+git clone https://github.com/Haryshwa29/ssh-honeypot.git && cd ssh-honeypot
+./infra/build_image.sh
+docker network create --driver bridge --internal honeynet
+pip install paramiko
+python3 src/manager.py
+```
 
-ssh-honeypot/
-├── src/ # SSH manager logic
-├── infra/ # Docker and target container configs
-├── config/ # Example configuration files
-├── logs/ # Session logs (ignored in Git)
-├── docs/ # Notes and documentation
-├── config.yaml # Runtime configuration
-├── README.md
+Then connect from another terminal: `ssh -p 2222 user@127.0.0.1`
 
-## Cloud deployment
+Settings come from `HONEYPOT_*` environment variables, listed at the top of `src/manager.py`.
 
-See [deploy/DEPLOY.md](deploy/DEPLOY.md) for the VM setup script, firewall rules and log analysis.
+**On the internet (real deployment):** follow [deploy/DEPLOY.md](deploy/DEPLOY.md). It covers the VM setup, firewall rules, the isolation self-test, and `deploy/analyze.py` for reading the results.
 
-## How To Run (local)
+## Project layout
 
-1. Clone the repository
-2. Build the session image: ./infra/build_image.sh
-3. Create internal network: docker network create --driver bridge --internal honeynet
-4. Start manager: python3 src/manager.py (needs `pip install paramiko`)
-5. Connect from attacker machine:ssh -p 2222 user@HOST_IP
-
-## Example Use Case
-
-This honeypot can be used to:
-
-- Study SSH brute-force patterns
-- Analyze attacker post-login behavior
-- Capture command sequences for research
-- Test defensive monitoring systems
-- Demonstrate container-based isolation techniques
-
----
-
-## Future Improvements
-
-- GeoIP enrichment of attacker IPs
-- Automated credential harvesting analysis
-- Web-based dashboard for log visualization
-- SIEM integration
-- Behavioral pattern clustering
-
----
-
-## Results
-
-First numbers from the live deployment are in [docs/results-first-hours.md](docs/results-first-hours.md).
+```
+src/      the Python manager (SSH and Telnet front door)
+infra/    session image, gateway (fake internet), web decoy
+deploy/   VM setup, upgrade and self-test scripts, log analysis
+docs/     how it works, results, diagrams
+tests/    unit tests (python3 -m pytest tests -q)
+```
 
 ## Disclaimer
 
-This project is intended strictly for educational and research purposes.
-
-Deploy responsibly. Do not expose to production environments without proper legal authorization.
-
-
-## v2: realistic server + simulated internet
-- `infra/session/`: the persona image (`web-prod-01`, fictional company, breadcrumb trail to `db-01`/`backup-01`)
-- `infra/gateway/`: simulated internet (DNS sinkhole, HTTP/HTTPS logger, fake SSH/MySQL on the bait hosts)
-- Captured attacker files by sha256 in `logs/captured/`, gateway traffic in `logs/gateway/gateway.jsonl`
-- `deploy/upgrade.sh` + `deploy/test_isolation.sh` to roll out and verify. See `deploy/DEPLOY.md`.
+For education and research only. Deploy responsibly, on a machine you can afford to lose, and only where you have the legal right to do so. See [CONTRIBUTING.md](CONTRIBUTING.md) to help.
