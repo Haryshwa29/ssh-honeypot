@@ -21,6 +21,8 @@ The system is intentionally designed with strong containment controls to prevent
 
 ## Architecture
 
+New here? Read the plain-English walkthrough with an animation: [How the honeypot works](docs/how-it-works.md).
+
 Attacker (e.g., Kali Linux)
         ↓
 Python SSH Manager (Port 2222)
