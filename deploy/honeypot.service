@@ -16,6 +16,8 @@ Environment=HONEYPOT_GATEWAY_IP=10.20.0.2
 Environment=HONEYPOT_MAX_SESSIONS=6
 Environment=HONEYPOT_MEM_LIMIT=96m
 Environment=HONEYPOT_MIN_FREE_MB=150
+Environment=HONEYPOT_TELNET_PORT=23
+Environment=HONEYPOT_BAIT_CREDS=deploy:Br1ghtw4ve!2024
 ExecStart=/opt/ssh-honeypot/venv/bin/python /opt/ssh-honeypot/src/manager.py
 Restart=always
 OOMScoreAdjust=-500

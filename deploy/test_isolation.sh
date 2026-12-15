@@ -29,5 +29,14 @@ out=$(run 'ping -c1 -W3 8.8.8.8 | grep -c "1 received"'); [ "$out" = 1 ] && ok "
 out=$(run 'curl -s -m 8 ifconfig.me'); [ "$out" = "198.51.100.23" ] && ok "public-IP lookups answered" || bad "ifconfig.me: '$out'"
 out=$(run 'getent hosts db-01 | cut -d" " -f1'); [ "$out" = "10.20.0.11" ] && ok "db-01 resolves" || bad "db-01: '$out'"
 out=$(run 'sudo -n true 2>&1; uname -r'); [[ "$out" == *5.15.0-101-generic ]] && ok "persona fakes active" || bad "uname: '$out'"
+echo "== C. web decoy"
+[ "$(docker network inspect webnet --format '{{index .Options "com.docker.network.bridge.enable_ip_masquerade"}}' 2>/dev/null)" = false ] \
+  && ok "webnet has no outbound NAT" || bad "webnet exists without enable_ip_masquerade=false"
+real=$(docker run --rm --network webnet --entrypoint python3 honeypot-web:latest -c \
+  "import urllib.request;print(urllib.request.urlopen('http://1.1.1.1',timeout=6).status)" 2>/dev/null)
+[ -z "$real" ] && ok "web container cannot reach the internet" || bad "LEAK: web container got an answer from the internet: $real"
+out=$(curl -s -m 5 http://127.0.0.1/robots.txt); [[ "$out" == *Disallow* ]] && ok "web decoy answers on port 80" || bad "web decoy on :80 said: '${out:0:40}'"
+out=$(curl -sk -m 5 https://127.0.0.1/.git/config); [[ "$out" == *fleet-portal* ]] && ok "web decoy answers on port 443 (TLS)" || bad "web decoy on :443 said: '${out:0:40}'"
+
 echo
 [ $fail = 0 ] && echo "RESULT: PASS" || { echo "RESULT: FAIL (do NOT open port 22 until fixed; section A failures are critical)"; exit 1; }
